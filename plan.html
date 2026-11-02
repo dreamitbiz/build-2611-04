@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>기획서 — 계측 데이터 처리 · 3D 그래프</title>
+<meta name="robots" content="index,follow">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+<style>
+.plan-figs figure{margin:0 0 22px;} .plan-figs img{width:100%;height:auto;border:1px solid var(--line);border-radius:10px;background:#fff;}
+.plan-figs figcaption{font-size:13px;color:var(--sub);text-align:center;margin-top:6px;}
+.plan td{white-space:normal;} .plan td .btn{min-height:36px;white-space:nowrap;}
+h3{font-size:15px;margin:16px 0 6px;} main ul{margin:0 0 10px 20px;}
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="주요 메뉴">
+  <div class="topnav-inner">
+    <a class="topnav-brand" href="index.html">계측 데이터 처리 · 3D 그래프 <small>build-2611-04 · 기획 노현석</small></a>
+    <ul class="topnav-links">
+      <li><a href="index.html">도구</a></li>
+      <li><a href="guide.html">사용법</a></li>
+      <li><a href="plan.html" class="active" aria-current="page">기획서</a></li>
+    </ul>
+  </div>
+</nav>
+<header class="hero"><div class="wrap">
+  <div class="eyebrow">생성형 AI 업무자동화 전문가과정 · 2차수 · 프로젝트 04 · 기획서 v1.0</div>
+  <h1>계측 데이터 처리 · 3D 그래프 기획서</h1>
+  <p>샘플링 주기·시작 시각·시간 형식이 다른 계측기 CSV·엑셀을 한 시간축으로 맞추고(시작 시각 + 교차상관 지연 추정 + 선형 보간 리샘플), 전처리·이상치 표시·엑셀 내보내기와 독립변수 2개·종속변수 1개로 돌려 보는 3D 그래프를 만드는 도구입니다.</p>
+</div></header>
+<main><div class="wrap">
+<div class="card">
+  <h2 style="margin-top:0">기획서 내려받기</h2>
+  <p class="sub">파이프라인 · 아키텍처 · 와이어프레임 · 개발일지가 들어간 워드 문서입니다. 버전마다 따로 남깁니다.</p>
+  <div class="tablewrap plan"><table><thead><tr><th>버전</th><th>날짜</th><th>바뀐 점</th><th>파일</th></tr></thead><tbody><tr><td><b>v1.0</b></td><td>2026-11-02</td><td>첫 판 — 시간 동기화(시작 시각·교차상관·리샘플)·전처리·엑셀 내보내기·3D 그래프 / 기획서 워드 판·파이프라인·아키텍처·와이어프레임 추가</td><td><a class="btn primary" href="docs/기획서/build-2611-04_노현석_계측데이터처리3D그래프_기획서_v1.0.docx" download>워드 내려받기</a></td></tr></tbody></table></div>
+</div>
+<div class="card plan">
+  <h2 style="margin-top:0">요구사항과 구현</h2>
+  <div class="tablewrap"><table><thead><tr><th>기획서 요구</th><th>구현</th></tr></thead><tbody><tr><td>서로 다른 계측기 데이터 Time Sync</td><td>시작 시각 맞춤 → 기준 신호 교차상관 지연 추정(포락선/원신호) → 공통 간격 선형 보간 리샘플</td></tr><tr><td>시간 형식이 제각각</td><td>날짜+시각 · 시각만(자정 넘김) · 경과 초/ms · 엑셀 일련번호 · 시간 열 없음(샘플링 주기)</td></tr><tr><td>Raw Data 전처리 자동화</td><td>배율·오프셋 · 영점 · 이동평균 · 저역통과(앞뒤 두 번) · 이상치 표시/보간 · 구간 자르기</td></tr><tr><td>계측 데이터 자동 분석</td><td>채널 통계(최대·시각·최소·평균·RMS·p-p, 이상치 제외), 겹친 시계열, 보정 전후 그래프</td></tr><tr><td>보고서 자동 생성</td><td>규칙 기반 요약 문장 + (선택) AI 다듬기, 엑셀 5장 · CSV</td></tr><tr><td>3D 그래프(독립 2 · 종속 1)</td><td>격자면 측정값 곡면, 흩어지면 IDW 보간 곡면 · 산점 · 색상 맵 · 회전·확대 · PNG</td></tr></tbody></table></div>
+</div>
+<div class="card plan-figs"><h2 style="margin-top:0">그림으로 보기</h2><figure><img src="docs/img/pipeline.png" alt="처리 흐름(파이프라인)" loading="lazy"><figcaption>처리 흐름(파이프라인)</figcaption></figure><figure><img src="docs/img/architecture.png" alt="구성(아키텍처)" loading="lazy"><figcaption>구성(아키텍처)</figcaption></figure><figure><img src="docs/img/wireframe-1.png" alt="와이어프레임 — 계측 동기화 화면" loading="lazy"><figcaption>와이어프레임 — 계측 동기화 화면</figcaption></figure><figure><img src="docs/img/wireframe-2.png" alt="와이어프레임 — 결과 · 3D 화면" loading="lazy"><figcaption>와이어프레임 — 결과 · 3D 화면</figcaption></figure><figure><img src="docs/img/screen.png" alt="실제 화면(예제 데이터)" loading="lazy"><figcaption>실제 화면(예제 데이터)</figcaption></figure></div>
+<div class="card"><h2 style="margin-top:0">개발일지</h2><h3>2026-11-02 · 첫 판</h3><ul><li>패들릿 build02 노현석 기획 1·2번을 작업 지시서(CLAUDE.md)로 옮기고 구현</li><li>계산 엔진 engine.js — 시간 해석, 교차상관 지연, 리샘플, 전처리, 이상치, 3D 보간·투영</li><li>화면 — 파일 카드·동기화·전처리·결과·내보내기·3D Canvas</li><li>계산 테스트 71 · 화면 테스트 24 통과, 배포</li></ul></div>
+</div></main>
+<footer><div class="wrap">생성형 AI 업무자동화 전문가과정 · 2차수 · 프로젝트 04 · 기획 노현석 · <a href="https://aebonlee.github.io/build-2611-00/">2차수 프로젝트 총괄</a></div></footer>
+</body>
+</html>
