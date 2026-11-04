@@ -130,5 +130,49 @@ eq(M.project([0, 0, 1], { yaw: 0, pitch: 0, zoom: 2 }).y, 2, '투영: 확대 배
 eq([M.colormap('viridis', 0), M.colormap('viridis', 1), M.colormap('viridis', 5)], [[68, 1, 84], [253, 231, 37], [253, 231, 37]], '색상 맵 끝값(넘치면 자른다)');
 eq(M.niceTicks(0, 10, 5), [0, 2, 4, 6, 8, 10], '눈금');
 
+
+/* ===================== v1.1 — 3D 작업실(붙여넣기 · 삼각망 · 2차 회귀 · 뷰 큐브) ===================== */
+var v10 = passed + failed;
+function hasS(t, sub, label) { ok(String(t).indexOf(sub) >= 0, label, '「' + sub + '」 없음: ' + String(t).slice(0, 160)); }
+// 붙여넣기
+eq(M.parsePaste('Mass\tHeight\tV\n0\t300\tSafe\n700\t1,190\t20\n'), [['Mass', 'Height', 'V'], [0, 300, 'Safe'], [700, 1190, 20]], '탭 구분 · 천 단위 쉼표 · 글자 그대로');
+eq(M.parsePaste('a,b,c\n1,2,3'), [['a', 'b', 'c'], [1, 2, 3]], '쉼표 구분'); eq(M.parsePaste('a b c\n1 2 3'), [['a', 'b', 'c'], [1, 2, 3]], '공백 구분'); eq(M.parsePaste(''), [], '빈 글');
+var cols = M.tableColumnsWithLabels(M.parsePaste('Mass\tHeight\tV\n0\t300\tSafe\n700\t1190\t20\n1400\t2080\t18\n2100\t2970\tSafe'));
+eq(cols.map(function (c) { return [c.name, c.numeric, c.labeled]; }), [['Mass', 4, 0], ['Height', 4, 0], ['V', 2, 2]], '라벨 섞인 열도 읽는다');
+eq(cols[2].labels, ['Safe', '', '', 'Safe'], '라벨 자리'); eq(M.applyLabelMap(cols[2], { Safe: 40 }).values, [40, 20, 18, 40], '라벨 → 숫자'); eq(M.applyLabelMap(cols[2], {}).replaced, [], '바꾸지 않으면 그대로(NaN)');
+// 삼각분할
+var tri = M.delaunay([0, 1, 0, 1], [0, 0, 1, 1]); eq(tri.length, 2, '정사각형 4점 → 삼각형 2개'); ok(tri.every(function (t) { return t.length === 3 && t.every(function (i) { return i >= 0 && i < 4; }); }), '꼭짓점 번호는 원래 점');
+eq(M.delaunay([0, 1], [0, 0]).length, 0, '점 2개면 없음'); eq(M.delaunay([0, 1, 2], [0, 0, 0]).length, 0, '일직선 3점이면 없음');
+eq(M.delaunay([0, 0, 1, 1], [0, 0, 1, 0]).length, 1, '같은 자리 중복 점은 하나로');
+var sl = M.sampleLimit(), sc = M.tableColumnsWithLabels(sl); eq(M.delaunay(sc[0].values, sc[1].values).length, 50, '6×6 격자 → 삼각형 50개');
+ok(M.delaunay(sc[0].values, sc[1].values).every(function (t) { var a = [sc[0].values[t[0]], sc[1].values[t[0]]], b = [sc[0].values[t[1]], sc[1].values[t[1]]], c = [sc[0].values[t[2]], sc[1].values[t[2]]]; return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0; }), '삼각형은 시계 반대 방향');
+// 2차 회귀 — 정확히 2차인 데이터에서 계수가 되살아난다(기획자 계수와 같은 크기 차이: 질량 0~3500 · 높이 300~4750)
+var X = [], Y = [], Z = [], T = { a: 40.78295499, b: -0.01088542, c: -0.005595733, d: 8.58113e-7, e: 3.85e-7, f: 7.98193e-7 };
+for (var i = 0; i < 6; i++) for (var j = 0; j < 6; j++) { var mx = i * 700, hy = 300 + j * 890; X.push(mx); Y.push(hy); Z.push(M.quadEval(T, mx, hy)); }
+var F = M.quadFit(X, Y, Z);
+['a', 'b', 'c', 'd', 'e', 'f'].forEach(function (k) { near(F.coef[k], T[k], Math.abs(T[k]) * 1e-6 + 1e-12, '계수 ' + k + ' 복원'); });
+near(F.r2, 1, 1e-9, 'R² = 1'); eq(F.n, 36, '점 36개'); near(F.rmse, 0, 1e-6, 'RMSE 0');
+near(M.quadEval(F.coef, 700, 4750), 18.34, 0.05, '예측값(700, 4750) ≈ 18.3');
+hasS(M.quadFormula(T, ['Mass', 'Height', 'V']), 'V = 40.7830 + -0.0108854·Mass', '회귀식 글'); hasS(M.quadFormula(T, ['Mass', 'Height', 'V']), '·Mass·Height', '교차항');
+ok(M.quadFit([0, 1, 2], [0, 1, 2], [1, 2, 3]).error.indexOf('6개 이상') >= 0, '점이 모자라면 알린다');
+ok(M.quadFit([0, 1, 2, 3, 4, 5, 6], [0, 0, 0, 0, 0, 0, 0], [1, 2, 3, 4, 5, 6, 7]).error.indexOf('정할 수 없습니다') >= 0, '한 직선 위 점들은 2차 곡면을 정할 수 없다');
+var Zn = Z.map(function (v, k) { return v + (k % 2 ? 0.5 : -0.5); }), Fn = M.quadFit(X, Y, Zn); ok(Fn.r2 > 0.98 && Fn.r2 < 1 && Fn.maxAbs > 0.3, '잡음이 있으면 R² < 1 · 최대 잔차');
+var st = M.quadStats(T, X, Y, Zn); eq(st.residuals.length, 36, '직접 넣은 계수로 잔차'); ok(Math.abs(st.residuals[0].resid) === 0.5, '잔차 값');
+var gr = M.regGrid(T, 0, 3500, 300, 4750, 5); eq([gr.xs.length, gr.ys.length, gr.z.length, gr.z[0].length], [5, 5, 5, 5], '회귀 격자 5×5'); near(gr.z[0][0], T.a + T.c * 300 + T.e * 300 * 300, 1e-9, '격자 값 = 회귀식');
+// 라벨을 숫자로 바꾸면 R² 가 떨어진다(라벨은 한계 없음이지 측정값이 아니다)
+var sz = M.applyLabelMap(sc[2], { Safe: 40 }).values, Fs = M.quadFit(sc[0].values, sc[1].values, sz); ok(Fs.r2 > 0.5 && Fs.r2 < 0.95, '예제(라벨 → 40)는 R² 가 0.5~0.95');
+// 뷰 큐브
+var iso = { yaw: -0.65, pitch: -0.55 }, faces = M.cubeFaces(iso);
+eq(faces.map(function (f) { return f.name; }).sort(), ['FRONT', 'RIGHT', 'TOP'], '등각에서 보이는 면 3개'); ok(faces[0].depth <= faces[1].depth, '가까운 면이 앞');
+eq(M.cubeFaces({ yaw: 0, pitch: 0 }).map(function (f) { return f.name; }), ['FRONT'], '정면에서는 FRONT 만');
+eq(M.cubeFaces(M.CUBE_VIEWS.TOP).map(function (f) { return f.name; }), ['TOP'], 'TOP 뷰에서는 TOP 만');
+eq(M.cubeHit(iso, 0, 0.6), 'TOP', '위쪽을 누르면 TOP'); eq(M.cubeHit(iso, -0.4, -0.3), 'FRONT', '왼쪽 아래는 FRONT'); eq(M.cubeHit(iso, 0.5, -0.3), 'RIGHT', '오른쪽 아래는 RIGHT'); eq(M.cubeHit(iso, 3, 3), null, '큐브 밖은 없음');
+eq(M.pointInPoly(0.5, 0.5, [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }]), true, '다각형 안'); eq(M.pointInPoly(2, 0.5, [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }]), false, '다각형 밖');
+eq(Object.keys(M.CUBE_VIEWS).length, 7, '뷰 7개(면 6 + 등각)');
+// 예제
+eq(sl.length, 37, '예제 36점'); eq(sl.filter(function (r) { return r[2] === 'Safe'; }).length, 12, '예제 Safe 12칸');
+
+console.log('v1.0 ' + v10 + ' · v1.1 ' + (passed + failed - v10) + '개 검사');
+
 console.log('\n규칙 통과 ' + passed + ' · 실패 ' + failed);
 process.exit(failed ? 1 : 0);

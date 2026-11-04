@@ -19,6 +19,10 @@
 
 예제 데이터는 실제 사내 데이터가 아닙니다.
 
+## v1.1 (2026-11-04) — 3D 작업실
+
+`surface.html`: 엑셀에서 복사한 표(독립변수 2 · 종속변수 1, Safe 같은 라벨 허용)를 붙여 넣으면 측정점 삼각망 면 · 2차 회귀 곡면+측정점 · 회귀 곡면 위 예측점을 창 여러 개로 함께 보고, 창끼리 뷰 동기화하거나 따로 돌리며, 그래프 구석의 뷰 큐브 면(FRONT·REAR·LEFT·RIGHT·TOP·BOTTOM)을 눌러 정렬합니다. 회귀식(최소제곱, R²·RMSE)은 계수 직접 입력도 됩니다. 엔진 `js/engine.js`(delaunay · quadFit · cubeFaces …), 화면 `js/surface.js`.
+
 ## 기획서 · 버전
 
 - 사이트 「기획서」 페이지: https://aebonlee.github.io/build-2611-04/plan.html — 워드 판 내려받기

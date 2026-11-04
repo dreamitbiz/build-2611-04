@@ -11,7 +11,7 @@ var srv = http.createServer(function (q, s) {
   var p = path.join(ROOT, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html'));
   fs.readFile(p, function (e, b) { if (e) { s.writeHead(404); return s.end(); } s.writeHead(200, { 'Content-Type': MIME[path.extname(p)] || 'application/octet-stream' }); s.end(b); });
 });
-var passed = 0, failed = 0;
+var passed = 0, failed = 0, v10;
 function ok(c, label, d) { if (c) passed++; else { failed++; console.log('  X ' + label + (d ? '  ' + d : '')); } }
 srv.listen(0, async function () {
   var base = 'http://127.0.0.1:' + srv.address().port + '/';
@@ -85,9 +85,77 @@ srv.listen(0, async function () {
 
     await pg.goto(base + 'guide.html');
     ok(/교차상관/.test(await pg.textContent('main')), '사용법 페이지');
+
+    /* ===================== v1.1 3D 작업실 ===================== */
+    var v10 = passed + failed;
+    await pg.goto(base + 'surface.html');
+    ok(await pg.isHidden('#s-views'), '처음엔 창 영역이 닫혀 있다');
+    await pg.click('#btn-sample');
+    await pg.waitForSelector('.panel canvas', { timeout: 5000 });
+    ok(await pg.$$eval('.panel', function (t) { return t.length; }) === 3, '기본 창 3개');
+    ok(/Safe\(12\)/.test(await pg.textContent('#label-box')), '라벨 Safe 12칸 표시');
+    ok(/계산/.test(await pg.textContent('#fit-info')) && /R²/.test(await pg.textContent('#fit-info')), '회귀식 · R² 표시');
+    var ex = await pg.evaluate(function () { var d = window.__surface.cur(); var k = []; for (var i = 0; i < d.x.length; i++) if (isFinite(d.z[i])) k.push(i); var F = Meas.quadFit(k.map(function (i) { return d.x[i]; }), k.map(function (i) { return d.y[i]; }), k.map(function (i) { return d.z[i]; })); return { r2: Meas.round(F.r2, 4), pts: k.length }; });
+    ok((await pg.textContent('#fit-info')).indexOf(String(ex.r2)) >= 0, 'R² 카드 = 엔진 계산', String(ex.r2));
+    ok(await pg.$$eval('.panel canvas', function (t) { return t.every(function (c) { return c.width > 100; }); }), '캔버스가 그려졌다');
+    // 라벨 → 숫자
+    await pg.fill('#label-box input[data-label="Safe"]', '40'); await pg.dispatchEvent('#label-box input[data-label="Safe"]', 'change');
+    ok(/숫자로 바꿈 12/.test(await pg.textContent('#d-info')), 'Safe → 40 으로 바꾸면 12점이 곡면에 들어간다');
+    // 뷰 동기화 · 큐브
+    var yaw0 = await pg.evaluate(function () { return window.__surface.state.shared.yaw; });
+    await pg.click('.panel[data-id="p1"] [data-face="TOP"]');
+    var sh = await pg.evaluate(function () { return window.__surface.state.shared; });
+    ok(Math.abs(sh.pitch - (-Math.PI / 2 + 0.001)) < 1e-6, 'TOP 면을 누르면 공유 뷰가 위에서 본 각도로', sh.pitch);
+    ok(/TOP|pitch -1\.57/.test(await pg.textContent('[data-foot="p3"]')), '다른 창도 같이 돈다(동기화)');
+    // 캔버스 큐브 영역 클릭 → FRONT
+    await pg.click('.panel[data-id="p1"] [data-face="ISO"]');
+    var box = await pg.$eval('canvas[data-canvas="p2"]', function (c) { c.scrollIntoView({ block: 'center' }); var r = c.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width }; });
+    await pg.mouse.click(box.x + box.w - 58 - 8, box.y + 58 + 10);
+    var sh2 = await pg.evaluate(function () { return window.__surface.state.shared; });
+    ok(Math.abs(sh2.pitch) < 1e-6 && Math.abs(sh2.yaw) < 1e-6, '큐브 그림의 FRONT 면을 누르면 정면', sh2.yaw + '/' + sh2.pitch);
+    await pg.uncheck('#sync');
+    await pg.click('.panel[data-id="p1"] [data-face="RIGHT"]');
+    var v2 = await pg.evaluate(function () { return { p1: window.__surface.state.panels[0].view.yaw, p2: window.__surface.state.panels[1].view.yaw }; });
+    ok(Math.abs(v2.p1 - (-Math.PI / 2)) < 1e-6 && Math.abs(v2.p2) < 1e-6, '동기화를 끄면 창마다 따로 돈다', JSON.stringify(v2));
+    await pg.check('#sync');
+    // 예측
+    await pg.fill('#px', '2100'); await pg.fill('#py', '2080'); await pg.click('#btn-pred');
+    ok(/≈ [\d.]+/.test(await pg.textContent('#pred-out')), '예측값 표시', await pg.textContent('#pred-out'));
+    ok(/예측점 \(2100, 2080\)/.test(await pg.textContent('[data-foot="p3"]')), '예측 창 바닥글에 예측점');
+    await pg.fill('#px', '9000'); await pg.click('#btn-pred');
+    ok(/외삽/.test(await pg.textContent('#pred-out')), '범위 밖이면 외삽 알림');
+    // 계수 직접 넣기
+    await pg.evaluate(function () { document.querySelectorAll('details.box').forEach(function (d) { d.open = true; }); });
+    await pg.fill('[data-coef="a"]', '40.78'); await pg.click('#btn-coef-apply');
+    ok(/직접 입력/.test(await pg.textContent('#fit-info')), '계수를 직접 넣으면 출처가 직접 입력');
+    await pg.click('#btn-coef-fit');
+    ok(/최소제곱/.test(await pg.textContent('#fit-info')), '다시 맞추기');
+    // 창 더하기 · 종류 바꾸기 · 닫기
+    await pg.click('#btn-add');
+    ok(await pg.$$eval('.panel', function (t) { return t.length; }) === 4, '창 더하기');
+    await pg.selectOption('.panel[data-id="p4"] select', 'points');
+    await pg.click('.panel[data-id="p4"] [data-del="p4"]');
+    ok(await pg.$$eval('.panel', function (t) { return t.length; }) === 3, '창 닫기');
+    // PNG · 엑셀
+    var dl1 = await Promise.all([pg.waitForEvent('download', { timeout: 5000 }), pg.click('.panel[data-id="p1"] [data-png="p1"]')]);
+    ok(/^3D_mesh_.*\.png$/.test(dl1[0].suggestedFilename()), '창 PNG 저장', dl1[0].suggestedFilename());
+    var dl2 = await Promise.all([pg.waitForEvent('download', { timeout: 5000 }), pg.click('#btn-xlsx')]);
+    var XLSX2 = require('../lib/xlsx.full.min.js'), wb2 = XLSX2.read(fs.readFileSync(await dl2[0].path()), { type: 'buffer' });
+    ok(['점', '회귀계수', '회귀격자', '예측'].every(function (n) { return wb2.SheetNames.indexOf(n) >= 0; }), '엑셀 4시트', wb2.SheetNames.join(','));
+    // 붙여넣기 경로
+    await pg.fill('#paste', 'A\tB\tC\n0\t0\t1\n1\t0\t2\n0\t1\t2\n1\t1\t4\n2\t2\t9\n2\t0\t5\n0\t2\t5');
+    await pg.click('#btn-paste');
+    ok(/붙여 넣은 표 — 8줄/.test(await pg.textContent('#d-msg')), '붙여 넣은 표 읽기', await pg.textContent('#d-msg'));
+    await pg.setViewportSize({ width: 360, height: 800 });
+    var ov3 = await pg.evaluate(function () { return document.documentElement.scrollWidth - document.documentElement.clientWidth; });
+    ok(ov3 <= 0, '360px 3D 작업실 가로 넘침 없음', ov3);
+    await pg.setViewportSize({ width: 1280, height: 900 });
+    await pg.goto(base + 'guide.html');
+    ok(/3D 작업실/.test(await pg.textContent('main')), '사용법에 3D 작업실 절');
   } catch (e) { failed++; console.log('  X 예외: ' + e.message); }
   ok(!errs.length, '페이지 오류 없음', errs.join(' | '));
   await br.close(); srv.close();
+  if (typeof v10 !== 'undefined') console.log('v1.0 ' + v10 + ' · v1.1 ' + (passed + failed - v10) + '개 검사');
   console.log('\n화면 통과 ' + passed + ' · 실패 ' + failed);
   process.exit(failed ? 1 : 0);
 });

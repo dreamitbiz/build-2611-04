@@ -746,6 +746,174 @@
     return rows;
   }
 
+  /* ---------- (v1.1) 3D 작업실 — 붙여넣기 · 삼각망 · 2차 회귀 곡면 · 예측 · 뷰 큐브 ---------- */
+  // 엑셀에서 복사한 글(탭 · 쉼표 · 공백 구분) → 줄 배열. 숫자가 아닌 칸은 글자 그대로 둔다(예: Safe).
+  function parsePaste(text) {
+    var lines = String(text || '').replace(/\r\n?/g, '\n').split('\n').map(function (l) { return l.replace(/\s+$/, ''); }).filter(function (l) { return l.trim(); });
+    if (!lines.length) return [];
+    var sep = lines[0].indexOf('\t') >= 0 ? '\t' : lines[0].indexOf(',') >= 0 ? ',' : lines[0].indexOf(';') >= 0 ? ';' : /\s{2,}|\s/.test(lines[0].trim()) ? /\s+/ : '\t';
+    return lines.map(function (l) { return l.split(sep).map(function (c) { var t = c.trim(), u = sep === ',' ? t : t.replace(/,(?=\d{3}(\D|$))/g, ''); var n = toNum(u); return t !== '' && isFinite(n) && /^[-+]?[\d.,eE+\-]+$/.test(t) ? n : t; }); });
+  }
+  // 3D 표: 숫자 열과 함께 「라벨」(Safe 같은 글자)이 섞인 열도 받는다 → values(숫자, 글자는 NaN) + labels(글자)
+  function tableColumnsWithLabels(rows) {
+    rows = (rows || []).map(function (r) { return Array.isArray(r) ? r : []; });
+    var hd = findHeader(rows), body = rows.slice(hd.first).filter(function (r) { return r.some(function (c) { return c !== '' && c != null; }); });
+    var width = body.reduce(function (a, r) { return Math.max(a, r.length); }, 0), cols = [];
+    for (var c = 0; c < width; c++) {
+      var raw = body.map(function (r) { return r[c]; }), v = raw.map(toNum), n = finite(v).length;
+      var labels = raw.map(function (x, i) { return isFinite(v[i]) ? '' : String(x == null ? '' : x).trim(); });
+      var nl = labels.filter(Boolean).length;
+      if (n + nl < Math.max(3, body.length * 0.5)) continue;
+      var h = hd.header >= 0 ? rows[hd.header][c] : '';
+      cols.push({ name: String(h == null || h === '' ? '열' + (c + 1) : h).trim(), values: v, labels: labels, numeric: n, labeled: nl });
+    }
+    return cols;
+  }
+  // 라벨 값을 숫자로 바꾼다(예: Safe → 40). 바꾼 점은 「라벨 대체」로 표시한다.
+  function applyLabelMap(col, map) {
+    var out = col.values.slice(), flagged = [];
+    col.labels.forEach(function (l, i) { if (l && map && isFinite(toNum(map[l]))) { out[i] = toNum(map[l]); flagged.push(i); } });
+    return { values: out, replaced: flagged };
+  }
+  // Bowyer–Watson 들로네 삼각분할. X·Y 는 범위로 나눠(0~1) 단위 차이를 없앤다. 반환: [[i,j,k], …] (원래 점 번호)
+  function delaunay(x, y) {
+    var idx = []; for (var i = 0; i < x.length; i++) if (isFinite(x[i]) && isFinite(y[i])) idx.push(i);
+    if (idx.length < 3) return [];
+    var sx = stats(idx.map(function (i) { return x[i]; })), sy = stats(idx.map(function (i) { return y[i]; }));
+    var rx = sx.p2p || 1, ry = sy.p2p || 1;
+    var P = idx.map(function (i) { return [(x[i] - sx.min) / rx, (y[i] - sy.min) / ry]; });
+    // 중복 점 제거(같은 자리 두 번이면 뒤의 것을 버린다)
+    var seen = {}, keep = [];
+    P.forEach(function (p, k) { var key = p[0].toFixed(9) + ',' + p[1].toFixed(9); if (!seen[key]) { seen[key] = 1; keep.push(k); } });
+    var pts = keep.map(function (k) { return P[k]; }), ids = keep.map(function (k) { return idx[k]; });
+    if (pts.length < 3) return [];
+    var n = pts.length, st = [[-10, -10], [10, -10], [0, 10]];     // 초대형 삼각형
+    var all = pts.concat(st), tris = [[n, n + 1, n + 2]];
+    function circum(t) {
+      var a = all[t[0]], b = all[t[1]], c = all[t[2]];
+      var d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+      if (Math.abs(d) < 1e-14) return null;
+      var ux = ((a[0] * a[0] + a[1] * a[1]) * (b[1] - c[1]) + (b[0] * b[0] + b[1] * b[1]) * (c[1] - a[1]) + (c[0] * c[0] + c[1] * c[1]) * (a[1] - b[1])) / d;
+      var uy = ((a[0] * a[0] + a[1] * a[1]) * (c[0] - b[0]) + (b[0] * b[0] + b[1] * b[1]) * (a[0] - c[0]) + (c[0] * c[0] + c[1] * c[1]) * (b[0] - a[0])) / d;
+      return { x: ux, y: uy, r2: (a[0] - ux) * (a[0] - ux) + (a[1] - uy) * (a[1] - uy) };
+    }
+    for (var p = 0; p < n; p++) {
+      var pt = all[p], bad = [], poly = {};
+      tris.forEach(function (t, ti) { var c = circum(t); if (c && (pt[0] - c.x) * (pt[0] - c.x) + (pt[1] - c.y) * (pt[1] - c.y) <= c.r2 * (1 + 1e-9)) bad.push(ti); });
+      bad.forEach(function (ti) { var t = tris[ti]; [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]].forEach(function (e) { var k = Math.min(e[0], e[1]) + '-' + Math.max(e[0], e[1]); poly[k] = (poly[k] || 0) + 1; poly[k + ':e'] = e; }); });
+      tris = tris.filter(function (_, ti) { return bad.indexOf(ti) < 0; });
+      Object.keys(poly).forEach(function (k) { if (k.indexOf(':e') >= 0 || poly[k] !== 1) return; var e = poly[k + ':e']; tris.push([e[0], e[1], p]); });
+    }
+    return tris.filter(function (t) { return t.every(function (v) { return v < n; }); }).map(function (t) {
+      // 시계 반대 방향으로 맞춘다
+      var a = all[t[0]], b = all[t[1]], c = all[t[2]];
+      var cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      var o = cross < 0 ? [t[0], t[2], t[1]] : t;
+      return o.map(function (v) { return ids[v]; });
+    });
+  }
+  // 2차 다항 회귀 z = a + b·x + c·y + d·x² + e·y² + f·x·y (최소제곱, 정규방정식 6×6). 기획자 계수 순서(f e d c b a)와 같은 이름을 쓴다.
+  function quadTerms(x, y) { return [1, x, y, x * x, y * y, x * y]; }
+  function solve(A, b) {
+    var n = b.length, M = A.map(function (r, i) { return r.concat([b[i]]); });
+    for (var c = 0; c < n; c++) {
+      var piv = c; for (var r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+      if (Math.abs(M[piv][c]) < 1e-18) return null;
+      var tmp = M[c]; M[c] = M[piv]; M[piv] = tmp;
+      for (var r2 = 0; r2 < n; r2++) { if (r2 === c) continue; var f = M[r2][c] / M[c][c]; for (var k = c; k <= n; k++) M[r2][k] -= f * M[c][k]; }
+    }
+    return M.map(function (r, i) { return r[n] / r[i]; });
+  }
+  function quadFit(x, y, z) {
+    var keep = []; for (var i = 0; i < x.length; i++) if (isFinite(x[i]) && isFinite(y[i]) && isFinite(z[i])) keep.push(i);
+    if (keep.length < 6) return { error: '2차 회귀에는 숫자 점이 6개 이상 필요합니다(지금 ' + keep.length + '개).' };
+    // 크기 차이가 큰 변수(질량 0~3500 · 높이 300~4750)를 그대로 제곱하면 수치가 나빠진다 → 범위로 나눠 맞추고 계수를 되돌린다
+    var sx = stats(keep.map(function (i) { return x[i]; })), sy = stats(keep.map(function (i) { return y[i]; }));
+    var kx = sx.p2p || 1, ky = sy.p2p || 1, ox = sx.min, oy = sy.min;
+    var A = [], b = [];
+    for (var r = 0; r < 6; r++) { A.push([0, 0, 0, 0, 0, 0]); b.push(0); }
+    keep.forEach(function (i) {
+      var t = quadTerms((x[i] - ox) / kx, (y[i] - oy) / ky);
+      for (var r = 0; r < 6; r++) { b[r] += t[r] * z[i]; for (var c = 0; c < 6; c++) A[r][c] += t[r] * t[c]; }
+    });
+    var w = solve(A, b);
+    if (!w) return { error: '점들이 한 직선이나 평면에 몰려 있어 2차 곡면을 정할 수 없습니다.' };
+    // 되돌리기: u=(x-ox)/kx, v=(y-oy)/ky 로 맞춘 계수 → 원래 x·y 계수
+    var W = w, a0 = W[0], a1 = W[1] / kx, a2 = W[2] / ky, a3 = W[3] / (kx * kx), a4 = W[4] / (ky * ky), a5 = W[5] / (kx * ky);
+    // 상수항 · 1차항 보정(u = x/kx - ox/kx)
+    var cx = -ox / kx, cy = -oy / ky;
+    var a = W[0] + W[1] * cx + W[2] * cy + W[3] * cx * cx + W[4] * cy * cy + W[5] * cx * cy;
+    var bb = W[1] / kx + 2 * W[3] * cx / kx + W[5] * cy / kx;
+    var cc = W[2] / ky + 2 * W[4] * cy / ky + W[5] * cx / ky;
+    var coef = { a: a, b: bb, c: cc, d: a3, e: a4, f: a5 };
+    var fit = quadStats(coef, x, y, z, keep);
+    fit.coef = coef; fit.n = keep.length; fit.src = 'fit';
+    return fit;
+  }
+  function quadEval(coef, x, y) { return coef.a + coef.b * x + coef.c * y + coef.d * x * x + coef.e * y * y + coef.f * x * y; }
+  function quadStats(coef, x, y, z, keep) {
+    if (!keep) { keep = []; for (var i = 0; i < x.length; i++) if (isFinite(x[i]) && isFinite(y[i]) && isFinite(z[i])) keep.push(i); }
+    var zs = keep.map(function (i) { return z[i]; }), mean = zs.reduce(function (a, v) { return a + v; }, 0) / (zs.length || 1);
+    var ssTot = 0, ssRes = 0, res = [];
+    keep.forEach(function (i) { var p = quadEval(coef, x[i], y[i]); ssRes += (z[i] - p) * (z[i] - p); ssTot += (z[i] - mean) * (z[i] - mean); res.push({ i: i, pred: p, resid: z[i] - p }); });
+    var maxAbs = res.reduce(function (m, r) { return Math.max(m, Math.abs(r.resid)); }, 0);
+    return { r2: ssTot > 0 ? 1 - ssRes / ssTot : null, rmse: Math.sqrt(ssRes / (keep.length || 1)), maxAbs: maxAbs, residuals: res };
+  }
+  function quadFormula(coef, names, dp) {
+    var X = (names && names[0]) || 'x', Y = (names && names[1]) || 'y', Z = (names && names[2]) || 'z', g = function (v) { return Number(v).toPrecision(dp || 6); };
+    return Z + ' = ' + g(coef.a) + ' + ' + g(coef.b) + '·' + X + ' + ' + g(coef.c) + '·' + Y + ' + ' + g(coef.d) + '·' + X + '² + ' + g(coef.e) + '·' + Y + '² + ' + g(coef.f) + '·' + X + '·' + Y;
+  }
+  function regGrid(coef, xmin, xmax, ymin, ymax, n) {
+    n = n || 30; var xs = [], ys = [];
+    for (var a = 0; a < n; a++) { xs.push(xmin + (xmax - xmin) * a / (n - 1)); ys.push(ymin + (ymax - ymin) * a / (n - 1)); }
+    var Z = ys.map(function (yv) { return xs.map(function (xv) { return quadEval(coef, xv, yv); }); });
+    return { xs: xs, ys: ys, z: Z };
+  }
+  // 뷰 큐브 — 면 이름 ↔ 카메라. 기획자 그림(주사위 좌표계: X 앞, Y 오른쪽, Z 위) 기준.
+  var CUBE_VIEWS = { FRONT: { yaw: 0, pitch: 0 }, REAR: { yaw: Math.PI, pitch: 0 }, RIGHT: { yaw: -Math.PI / 2, pitch: 0 }, LEFT: { yaw: Math.PI / 2, pitch: 0 }, TOP: { yaw: 0, pitch: -Math.PI / 2 + 0.001 }, BOTTOM: { yaw: 0, pitch: Math.PI / 2 - 0.001 }, ISO: { yaw: -0.65, pitch: -0.55 } };
+  var CUBE_FACES = [
+    { name: 'FRONT', normal: [0, -1, 0], corners: [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]] },
+    { name: 'REAR', normal: [0, 1, 0], corners: [[1, 1, -1], [-1, 1, -1], [-1, 1, 1], [1, 1, 1]] },
+    { name: 'RIGHT', normal: [1, 0, 0], corners: [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]] },
+    { name: 'LEFT', normal: [-1, 0, 0], corners: [[-1, 1, -1], [-1, -1, -1], [-1, -1, 1], [-1, 1, 1]] },
+    { name: 'TOP', normal: [0, 0, 1], corners: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]] },
+    { name: 'BOTTOM', normal: [0, 0, -1], corners: [[-1, 1, -1], [1, 1, -1], [1, -1, -1], [-1, -1, -1]] }
+  ];
+  // 지금 뷰에서 보이는 면(카메라 쪽을 향한 면)과 그 투영 꼭짓점. 가까운 면이 앞에 온다.
+  function cubeFaces(view) {
+    var v = { yaw: view.yaw, pitch: view.pitch, zoom: 1 };
+    return CUBE_FACES.map(function (f) {
+      var pts = f.corners.map(function (c) { return project(c, v); });
+      var nz = project(f.normal, v).depth;                 // 법선의 깊이: 음수면 카메라를 향한다
+      return { name: f.name, pts: pts, depth: pts.reduce(function (a, p) { return a + p.depth; }, 0) / 4, visible: nz < -1e-3 };
+    }).filter(function (f) { return f.visible; }).sort(function (a, b) { return a.depth - b.depth; });
+  }
+  function pointInPoly(px, py, pts) {
+    var inside = false;
+    for (var i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      var xi = pts[i].x, yi = pts[i].y, xj = pts[j].x, yj = pts[j].y;
+      if (((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / ((yj - yi) || 1e-12) + xi)) inside = !inside;
+    }
+    return inside;
+  }
+  // 큐브 그림 안에서 누른 자리(큐브 중심 기준, 반지름 1 단위) → 면 이름. 보이는 면 중 가장 가까운 것.
+  function cubeHit(view, px, py) {
+    var faces = cubeFaces(view);
+    for (var i = 0; i < faces.length; i++) if (pointInPoly(px, py, faces[i].pts)) return faces[i].name;
+    return null;
+  }
+  // (v1.1) 3D 작업실 예제 — 가짜 시험 매트릭스(질량 × 높이 → 한계 속도). 일부 칸은 「Safe」(한계 없음) 글자.
+  function sampleLimit() {
+    var rows = [['Mass', 'Height', 'Velocity Limit']], r = rng(11);
+    [0, 700, 1400, 2100, 2800, 3500].forEach(function (M) {
+      [300, 1190, 2080, 2970, 3860, 4750].forEach(function (H) {
+        var v = 42 - 0.0095 * M - 0.0052 * H + 7.5e-7 * M * M + 3.2e-7 * H * H + 8.1e-7 * M * H + gauss(r) * 0.6;
+        rows.push([M, H, v > 24 ? 'Safe' : round(Math.max(6, v), 1)]);
+      });
+    });
+    return rows;
+  }
+
   var api = {
     toNum: toNum, median: median, stats: stats, round: round,
     detectDelimiter: detectDelimiter, parseCSV: parseCSV,
@@ -755,6 +923,8 @@
     xcorr: xcorr, envelope: envelope, estimateLag: estimateLag, estimateFor: estimateFor, despike: despike, startOffsets: startOffsets, sync: sync,
     decimate: decimate, colLabel: colLabel, exportRows: exportRows, toCSV: toCSV, summaryText: summaryText,
     tableColumns: tableColumns, detectGrid: detectGrid, surface: surface, project: project, colormap: colormap, MAPS: MAPS, niceTicks: niceTicks,
+    parsePaste: parsePaste, tableColumnsWithLabels: tableColumnsWithLabels, applyLabelMap: applyLabelMap, delaunay: delaunay, quadFit: quadFit, quadEval: quadEval, quadStats: quadStats, quadFormula: quadFormula, regGrid: regGrid,
+    CUBE_VIEWS: CUBE_VIEWS, CUBE_FACES: CUBE_FACES, cubeFaces: cubeFaces, cubeHit: cubeHit, pointInPoly: pointInPoly, sampleLimit: sampleLimit,
     sampleFiles: sampleFiles, sample3D: sample3D, SAMPLE_TRUTH: SAMPLE_TRUTH, TIME_NAMES: TIME_NAMES
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
